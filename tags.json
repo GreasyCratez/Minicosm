@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "minicosm",
+  "kind": "effect",
+  "style": "granular",
+  "family": "Grain",
+  "tags": ["looper", "glitch", "delay", "pedal-style"],
+  "clap": ["audio-effect", "granular", "glitch", "reverb", "stereo"],
+  "vst3": "Fx|Delay|Reverb"
+}

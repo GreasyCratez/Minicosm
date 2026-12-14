@@ -1,0 +1,27 @@
+{
+  "name": "Minicosm",
+  "manufacturer": "GreasyCratez",
+  "version": "1.2.1",
+  "format": "vst2",
+  "kind": "effect",
+  "uid": "GcMc",
+  "numInputs": 2,
+  "numOutputs": 2,
+  "category": "Effect",
+  "shortName": "Minicosm",
+  "knobs": [
+    { "parameter": 0, "label": "Activity" },
+    { "parameter": 5, "label": "Repeats" },
+    { "parameter": 12, "label": "Mix" }
+  ],
+  "shiftKnobs": [
+    { "parameter": 2, "label": "Effect" },
+    { "parameter": 4, "label": "Shape" },
+    { "parameter": 9, "label": "Space" }
+  ],
+  "file32": "VST/minicosm-arm32.so",
+  "file64": "VST/minicosm-arm64.so",
+  "description": "Granular looper and glitch effect: eleven effects with four variations each, a hold sampler, pitch modulation, a four-mode reverb, a resonant filter and a 60-second phrase looper, plus a circuit-bent BENT page.",
+  "author": "GreasyCratez",
+  "license": "MIT"
+}
