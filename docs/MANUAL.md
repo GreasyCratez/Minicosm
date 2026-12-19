@@ -24,11 +24,13 @@ meaning of its own. Example: to tap the tempo four times, touch TAP four times.
 
 ## Page PEDAL
 
-The whole pedal, drawn as the hardware is. The Program Mode Q-Links use the same four columns: Activity, Time, MPC
-SYNC and Time Mode; Shape and Repeats; Filter and Space; Mix, Loop Level, Variation and the bypass footswitch.
-Everything else on the face works by touch: the effect names, the selector knob, FWD/REV and the phrase looper's lamps
-and buttons have their Q-Links on the EFFECT and LOOPER pages; the TAP and HOLD footswitches are touch only. The black box at the right is ours: it
-shows the values the pedal keeps under SHIFT (touch the SHIFT tab to change them).
+The whole pedal as a 3D object, with our control deck beside it. The deck's four columns are the Q-Links (Program Mode
+uses the same): Activity, Time, MPC SYNC and Time Mode; Shape and Repeats; Filter and Space; Mix, Loop Level,
+Variation and the effect on / off key. The pedal answers a finger too: drag a knob, tap a button, lamp or footswitch.
+To pick an effect on this page, drag the selector or either pair of lists, or double tap them; a single name is tapped
+on the EFFECT page. FWD/REV and the phrase looper have their Q-Links on the EFFECT and LOOPER pages; the TAP and HOLD
+footswitches are touch only. The read-out under the pedal shows the values the pedal keeps under SHIFT (change them on
+the SHIFT page).
 
 | Control | Range | Default | Function |
 |---|---|---|---|

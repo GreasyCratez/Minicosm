@@ -12,10 +12,13 @@ One layout, written once here, produces everything:
     <preview dir>/*.png         each page at default settings: "<page>.png" with its Q-Link frames, "<page> (clean).png"
                                 without (not shipped)
 
-The look (1.2.0): the real pedal's face, part by part (docs/DESIGN.md, "Face"). PEDAL is the whole pedal, upright in
-its own proportions, with a matte-black read-out box of ours beside it. EFFECT, SHIFT and LOOPER are the same
-hardware seen closer: the selector, the knobs with SHIFT held, the phrase looper. BENT is the family's circuit-bent
-board (tools/bent_board.py, MoodRing's copy is the master; tools/bent_spec.py: coral mask, snow globe, REV GC-25).
+The look (1.3.0): the same face as a 3D object (handbook pedal-3d-process.md and desk-and-margins.md). PEDAL is a
+path-traced plate of our own model of the box (tools/render_pedal.py, Blender; the print is tools/face_paint.py,
+positions tools/face_geom.py, results checked in under tools/chassis/) on a butcher-block desk. The live parts on the
+pedal are cut from a second render with every lamp lit; the knob notches turn in the plate's own perspective. Beside
+it the matte-black deck of ours holds the Q-Link columns, and under it the read-out of what the pedal hides under
+SHIFT. EFFECT, SHIFT and LOOPER are the same hardware seen closer (tools/face_art.py, with the rendered knob); BENT is the family's circuit-bent board (tools/bent_board.py, MoodRing's copy is the master;
+tools/bent_spec.py: coral mask, snow globe, REV GC-25).
 
 Q-Links: every page in vertical columns of four (the house direction).
 Choice lists open the knob overlay (turn to pick), never the MenuOverlay, which the MPC draws blank.
@@ -36,6 +39,13 @@ from gen_ui import Obj  # noqa: E402  (the BENT page's pieces come from gen_ui h
 import bent_board  # noqa: E402  the BENT page, shared look across the GreasyCratez family
 import bent_spec   # noqa: E402
 import face_art as fa  # noqa: E402
+import face_geom as G    # noqa: E402
+import gc_mark           # noqa: E402
+import numpy as np       # noqa: E402
+from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
+from scipy import ndimage  # noqa: E402
+
+CHASSIS = os.path.join(HERE, "chassis")
 
 BG = "ff14161a"          # behind the panels
 FOCUS = "ffffffff"       # focus ring
@@ -133,9 +143,8 @@ def overlay(kind, data_pairs, colour=BG):
 
 KNOBS = {
     #        film strip        D    frames  label px  value px  ticks r0, r1
-    "p":     ("knob76.png",    76,  101,    15.0,     16,       (42.5, 51.0)),     # the pedal's own size on PEDAL
-    "big":   ("knob92.png",    92,  101,    17.0,     18,       (52.5, 60.5)),
-    "small": ("knob84.png",    84,  101,    16.0,     17,       (48.0, 55.5)),
+    "big":   ("knob92.png",    92,  101,    17.0,     22,       (52.5, 60.5)),
+    "small": ("knob84.png",    84,  101,    16.0,     22,       (48.0, 55.5)),
 }
 MARGIN = 6      # gap between a Q-Link group's cells and its highlight rectangle
 
@@ -191,6 +200,8 @@ class Page:
         self.art = []           # what is printed / built on the background: functions of a face_art.Canvas, in order
         self.mock = []          # what the preview lays over it
         self.cells = {}
+        self.compose = None
+        self.margin = MARGIN
 
     def bake(self, fn):
         self.art.append(fn)
@@ -202,7 +213,8 @@ class Page:
         rects = [self.cells[n] for n in names if n]
         x0, y0 = min(r[0] for r in rects), min(r[1] for r in rects)
         x1, y1 = max(r[0] + r[2] for r in rects), max(r[1] + r[3] for r in rects)
-        return [x0 - MARGIN, y0 - MARGIN, x1 - x0 + 2 * MARGIN, y1 - y0 + 2 * MARGIN]
+        m = self.margin
+        return [x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m]
 
     def handle(self, name):
         return "Parameter %d" % self.skin.index[name]
@@ -226,7 +238,7 @@ class Page:
 
     # ---- a film-strip knob: ticks round it, its printed name under it, its live value where the pedal prints
     #      the grey second legend
-    def knob(self, name, label, cx, cy, style="p", cellw=92, sub="", stops=None, deco="", mapped=True):
+    def knob(self, name, label, cx, cy, style="big", cellw=92, sub="", stops=None, deco="", mapped=True):
         strip, D, frames, lsize, vsize, (r0, r1) = KNOBS[style]
         par = self.skin.p(name)
         self.skin.image(strip, lambda: fa.knob_strip(D, frames))
@@ -262,32 +274,6 @@ class Page:
         self.bake(art)
         self._mock_sprite(strip, (cell[0] + kx, cell[1] + ky, D, D), frames, round(par["default"] * (frames - 1)))
         self._mock_text(name, (cell[0], vy, cellw, vh), vsize, VALUE)
-
-    # ---- TIME: the knob inside its ring of blue segments
-    def time_knob(self, name, label, cx, cy):
-        D, C = 76, 132
-        par = self.skin.p(name)
-        names = ["1/4", "1/2", "TAP", "2X", "4X", "8X"]
-        assert len(par["choices"]) == 6, name
-        strip = self.skin.image("knob_time.png", lambda: fa.time_strip(D, C))
-        cell = (cx - 74, cy - 78, 144, 173)
-        kx, ky = 8, 12
-
-        def build():
-            knob = {"version": 2, "knobType": "FilmStrip", "filmStrip": strip, "numFrames": 6, "invert": False, "handleName": "Data"}
-            return component(touch_actions(), [focus_ring(cell[2], cell[3]), entry("knob", "Knob", knob, (kx, ky, C, C)),
-                                               entry("value", "Label", value_label(VALUE, 16), (28, 150, 92, 20))])
-
-        self._place(name, self.skin.define("knob_time", build), cell)
-
-        def art(cv):
-            cv.shadow(cx, cy, D / 2 - 1, 0.44, 7.0, 4.0, 8.0)
-            for deg, s in zip(fa.TIME_ANGLES, names):
-                cv.text_arc(cx, cy, 61.5, deg, s, 11.5)
-            cv.text(cx, cy + 63, label, 15.5)
-        self.bake(art)
-        self._mock_sprite(strip, (cell[0] + kx, cell[1] + ky, C, C), 6, self.default_index(name))
-        self._mock_text(name, (cell[0] + 24, cell[1] + 150, 92, 20), 16, VALUE)
 
     # ---- the selector knob (no pointer on the pedal; ours carries a dot)
     def encoder(self, name, cx, cy, D, mapped=True, value_rect=None, pad=6):
@@ -328,7 +314,7 @@ class Page:
             clr = self.skin.image("clear_%dx%d.png" % (r[2], r[3]), lambda r=r: fa.clear(r[2], r[3]))
             self.entries.append(entry("%s %d" % (name, i), "Button", button(clr, clr, self.handle(name), i, n), r))
 
-    def led_list(self, name, label, cell, names, cols=None, size=14.0, row_h=40, label_size=15.5):
+    def led_list(self, name, label, cell, names, cols=None, size=14.0, row_h=48, label_size=15.5):
         """A setting as the pedal prints its lists: its name, then a lamp for each choice."""
         x, y, w, h = cell
         par = self.skin.p(name)
@@ -345,16 +331,16 @@ class Page:
         self.radio(name, cell, strip, (fw, fh), (4, top), hot)
         self.text(x + 10, y + 14, label, label_size, anchor="lm")
 
-    def bars(self, name, cx, cy, k=1.0, label=""):
+    def bars(self, name, cx, cy, k=1.35, label=""):
         """The four bar lights: they show the variation, and a tap on one picks it."""
-        w, h = int(round(112 * k)), int(round(64 * k))
-        strip = self.skin.image("bars_%d.png" % w, lambda: _strip([fa.bars(w, h, i, False, k) for i in range(4)]))
+        pitch = 50
+        gap = pitch - 19 * k
+        w, h = 4 * pitch + 8, int(round(64 * k))
+        strip = self.skin.image("bars_%d.png" % w, lambda: _strip([fa.bars(w, h, i, False, k, gap) for i in range(4)]))
         cell = (cx - w / 2, cy - h / 2, w, h + (26 if label else 0))
         if label:
             self.text(cx, cy + h / 2 + 11, label, 16.0)
-        total = (4 * 19 + 3 * 6) * k
-        bw = (19 + 6) * k
-        hot = [(int(cx - total / 2 - 3 * k + i * bw), int(cy - h / 2), int(round(bw)), h) for i in range(4)]
+        hot = [(int(cx - 2 * pitch + i * pitch), int(cy - h / 2), pitch, h) for i in range(4)]
         self.radio(name, cell, strip, (w, h), (0, 0), hot)
 
     def time_mode(self, name, cx, cy, d=31.0, w=120, h=56, by=18, label_size=12.5):
@@ -431,159 +417,516 @@ def _strip(frames):
 
 
 # --------------------------------------------------------------------------------------------
-# PEDAL: the whole pedal, and our read-out box
+# PEDAL: the 3D pedal on the desk, the read-out under it, our deck beside it
 # --------------------------------------------------------------------------------------------
+MARK_DECK = (214, 216, 220)
+VALUE_DECK = "ffa6e6fa"
+SS = 4
+GAP = 22                # wood between the pedal and the deck
+MARGIN_DESK = 26        # wood round the deck and the read-out
 
-PEDAL = (12, 6, 926, 616)          # the enclosure, in its own proportions (about 3 : 2, as the real one)
-SIDE = (956, 6, 312, 616)          # ours: the matte-black read-out box
+
+class Plate:
+    """The rendered pedal (tools/chassis) and where things on its face landed on the screen."""
+
+    def __init__(self):
+        with open(os.path.join(CHASSIS, "anchors.json"), encoding="utf-8") as fh:
+            self.a = json.load(fh)
+        self.off = Image.open(os.path.join(CHASSIS, "pedal.png")).convert("RGBA")
+        self.lit = Image.open(os.path.join(CHASSIS, "pedal_lit.png")).convert("RGBA")
+        src = [(G.OX, G.OY), (G.OX + G.FW, G.OY), (G.OX + G.FW, G.OY + G.FH), (G.OX, G.OY + G.FH)]
+        self.h = self._homography(src, self.a["plane"])
+        self.h_up = self._homography(src, self.a["plane_up"])
+        solid = np.where((np.asarray(self.off)[..., 3] > 200).any(axis=0))[0]
+        self.left, self.right = int(solid.min()), int(solid.max())
+
+    @staticmethod
+    def _homography(src, dst):
+        rows, rhs = [], []
+        for (x, y), (u, v) in zip(src, dst):
+            rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y])
+            rows.append([0, 0, 0, x, y, 1, -v * x, -v * y])
+            rhs += [u, v]
+        h = np.linalg.solve(np.array(rows, float), np.array(rhs, float))
+        return np.append(h, 1.0).reshape(3, 3)
+
+    def pt(self, x, y, up=True):
+        """Face pixels -> screen (up: at lamp height, a little above the face)."""
+        v = (self.h_up if up else self.h) @ np.array([x, y, 1.0])
+        return float(v[0] / v[2]), float(v[1] / v[2])
+
+    def scale(self, x, y):
+        a, b = self.pt(x - 10, y), self.pt(x + 10, y)
+        return math.hypot(b[0] - a[0], b[1] - a[1]) / 20.0
+
+    def rect(self, x, y, w, h):
+        """A rectangle of the face -> whole screen pixels."""
+        pts = [self.pt(px, py, False) for px, py in ((x, y), (x + w, y), (x + w, y + h), (x, y + h))]
+        x0, x1 = int(round(min(p[0] for p in pts))), int(round(max(p[0] for p in pts)))
+        y0, y1 = int(round(min(p[1] for p in pts))), int(round(max(p[1] for p in pts)))
+        return (x0, y0, x1 - x0, y1 - y0)
+
+    def cut(self, r, mask, halo=None):
+        """The lit render inside `mask` (an array the size of screen rect r), over an optional halo (rgb, alpha)."""
+        x, y, w, h = r
+        lit = np.asarray(self.lit.crop((x, y, x + w, y + h)), np.float32).copy()
+        lit[..., 3] *= mask
+        top = Image.fromarray(np.clip(lit, 0, 255).astype(np.uint8), "RGBA")
+        if halo is None:
+            return top
+        colour, ha = halo
+        base = np.zeros((h, w, 4), np.float32)
+        base[..., :3] = colour
+        base[..., 3] = ha * 255.0
+        out = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8), "RGBA")
+        out.alpha_composite(top)
+        return out
+
+    def lamp(self, r, x, y, radius, colour, halo=0.55, reach=1.7):
+        """A round lamp at face (x, y), radius in face pixels, cut into screen rect r: the lens from the lit render
+        and its glow on the enamel."""
+        cx, cy = self.pt(x, y)
+        rr = radius * self.scale(x, y)
+        yy, xx = np.mgrid[0:r[3], 0:r[2]].astype(np.float32)
+        d = np.hypot(xx + r[0] + 0.5 - cx, yy + r[1] + 0.5 - cy)
+        mask = np.clip((rr * 1.45 - d) / (rr * 0.4), 0, 1)
+        t = np.clip((d - rr) / (rr * reach), 0, 1)
+        return self.cut(r, mask, (colour, halo * (1 - t) ** 2.0))
+
+    def poly_mask(self, r, pts, blur=0.7):
+        big = Image.new("L", (r[2] * SS, r[3] * SS), 0)
+        ImageDraw.Draw(big).polygon([((px - r[0]) * SS, (py - r[1]) * SS) for px, py in pts], fill=255)
+        m = big.resize((r[2], r[3]), Image.LANCZOS).filter(ImageFilter.GaussianBlur(blur))
+        return np.asarray(m, np.float32) / 255.0
+
+
+def blank(w, h):
+    return Image.new("RGBA", (int(w), int(h)), (0, 0, 0, 0))
+
+
+def blurred(mask, radius):
+    im = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius))
+    return np.asarray(im, np.float32) / 255.0
+
+
+def pointer_frame(plate, anchor, ox, oy, size, ang, dot=False):
+    """A knob's notch (or the selector's dot) on the rendered cap, in the plate's perspective. ang: radians,
+    clockwise from 12 o'clock."""
+    a = plate.a["knobs"][anchor]
+    c = np.array(a["c"])
+    ex, ey = np.array(a["ex"]) - c, np.array(a["ey"]) - c
+
+    def p(rho):
+        v = c + ex * (rho * math.sin(ang)) + ey * (rho * math.cos(ang))
+        return ((v[0] - ox) * SS, (v[1] - oy) * SS)
+
+    im = blank(size * SS, size * SS)
+    d = ImageDraw.Draw(im)
+    if dot:
+        x, y = p(0.55)
+        k = math.hypot(*ex) * 0.11 * SS
+        d.ellipse([x - k, y - k, x + k, y + k], fill=fa.INK + (255,))
+    else:
+        w = 3.0 * SS
+        line = [p(0.44), p(0.92)]
+        d.line(line, fill=fa.INK + (255,), width=int(w))
+        for x, y in line:
+            d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=fa.INK + (255,))
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def face_strip(pg, par, key, file, frames, cell, at, size, extra=(), frame=None):
+    """A live film strip on the pedal for parameter `par`, not on a Q-Link (the deck holds those): touch or drag it,
+    double tap for the picker. at = (x, y) of the picture on the screen; extra = further entries of the component."""
+    x, y, w, h = cell
+
+    def build():
+        knob = {"version": 2, "knobType": "FilmStrip", "filmStrip": file, "numFrames": frames, "invert": False, "handleName": "Data"}
+        return component(touch_actions(qlink=False),
+                         [focus_ring(w, h), entry("knob", "Knob", knob, (at[0] - x, at[1] - y, size[0], size[1]))] + list(extra))
+
+    pg._place(par, pg.skin.define(key, build), cell, False)
+    if frame is None:
+        frame = int(round(pg.skin.p(par)["default"] * (frames - 1)))
+    pg._mock_sprite(file, (at[0], at[1], size[0], size[1]), frames, frame)
+
+
+def face_knob(pg, plate, par, frames, angles, cell, ring=None, dot=False):
+    """A rendered knob's live notch. ring = per-frame pictures under the notch (TIME's segments)."""
+    a = plate.a["knobs"][par]
+    c = a["c"]
+    radius = math.hypot(a["ex"][0] - c[0], a["ex"][1] - c[1])
+    # the selector's dot stays well inside the cap, so its picture can be smaller (it must not reach FWD/REV above)
+    size = ring[0].width if ring else (max(48, int(1.4 * radius) + 2) if dot else int(2 * radius) + 8)
+    ox, oy = int(round(c[0] - size / 2)), int(round(c[1] - size / 2))
+    file = "face_%s.png" % slug(par)
+
+    def draw():
+        out = []
+        for i in range(frames):
+            fr = ring[i].copy() if ring else blank(size, size)
+            fr.alpha_composite(pointer_frame(plate, par, ox, oy, size, math.radians(angles[i]), dot))
+            out.append(fr)
+        return _strip(out)
+
+    pg.skin.image(file, draw)
+    face_strip(pg, par, "face_%s" % slug(par), file, frames, cell, (ox, oy), (size, size))
+
+
+def face_button(pg, plate, par, r, on, tag, index=None, group=1):
+    """A tap area on the pedal: clear when off, `on` (a picture the size of the area) when the lamp is lit."""
+    off = pg.skin.image("clear_%dx%d.png" % (r[2], r[3]), lambda: blank(r[2], r[3]))
+    pic = off if on is None else pg.skin.image("lamp_%s.png" % tag, lambda: on)
+    pg.tap(par, r, pic, off, index, group)
+
+
+def face_parts(pg, plate):
+    skin = pg.skin
+    # ---- the knobs: notches in the plate's perspective
+    for par in ("Activity", "Shape", "Repeats", "Filter", "Space", "Mix", "Loop Level"):
+        x, y = G.KNOBS[par][:2]
+        face_knob(pg, plate, par, 101, [-150 + 3.0 * i for i in range(101)], plate.rect(x - 48, y - 46, 96, 94))
+
+    # TIME: its notch and the lit segments of the chosen value
+    tx, ty = G.KNOBS["Time"][:2]
+    c = plate.a["knobs"]["Time"]["c"]
+    size = int(2 * (G.SEG_R1 + 12) * plate.scale(tx, ty))
+    box = (int(round(c[0] - size / 2)), int(round(c[1] - size / 2)), size, size)
+    ring = []
+    for k in range(6):
+        a0 = G.TIME_SPAN[0] + k * 46.0
+        degs = [a0 + 46.0 * j / 12 for j in range(13)]
+        pts = []
+        for radius, order in ((G.SEG_R1 + 1.2, degs), (G.SEG_R0 - 1.2, degs[::-1])):
+            for deg in order:
+                t = math.radians(deg)
+                pts.append(plate.pt(tx + radius * math.sin(t), ty - radius * math.cos(t)))
+        mask = plate.poly_mask(box, pts)
+        ring.append(plate.cut(box, mask, ((40, 190, 250), np.clip(blurred(mask, 3.0) * 1.3, 0, 0.55))))
+    face_knob(pg, plate, "Time", 6, G.TIME_ANGLES, plate.rect(tx - 56, ty - 58, 112, 118), ring=ring)
+
+    # ---- the selector and the four lists: turn or drag either pair of lists, the lit LED follows
+    names = skin.p("Effect")["choices"]
+    n = len(names)
+    face_knob(pg, plate, "Effect", n, [-150 + 300.0 * i / (n - 1) for i in range(n)],
+              plate.rect(G.EX - 38, G.EY - 38, 76, 82), dot=True)
+    bar = plate.rect(*G.USER_BAR)
+    for side, idx, area in (("left", (0, 2), (536, 32, 140, 256)), ("right", (1, 3), (758, 32, 156, 264))):
+        cell = plate.rect(*area)
+        frames = []
+        for f in range(n):
+            fr = blank(cell[2], cell[3])
+            for i in idx:
+                for k, e in enumerate(G.LISTS[i][3]):
+                    if names.index(e) == f:
+                        x, y = G.list_led(i, k)
+                        fr.alpha_composite(plate.lamp(cell, x, y, G.LED_R, fa.ORANGE))
+            frames.append(fr)
+        file = skin.image("lists_%s.png" % side, lambda: _strip(frames))
+        extra = []
+        if side == "right":
+            extra.append(entry("value", "Label", value_label(VALUE_BAR, 22), (bar[0] - cell[0], bar[1] - cell[1], bar[2], bar[3])))
+        face_strip(pg, "Effect", "face_lists_%s" % side, file, n, cell, (cell[0], cell[1]), (cell[2], cell[3]), extra,
+                   pg.default_index("Effect"))
+    pg._mock_text("Effect", bar, 22, VALUE_BAR)
+
+    # ---- the four lights: the warm one is the chosen variation (drag it; the deck has four keys)
+    cell = plate.rect(432, 394, 112, 66)
+    frames = []
+    for i in range(4):
+        bx, by, bw, bh = G.bar_rect(i)
+        pts = [plate.pt(px, py) for px, py in ((bx - 2, by - 2), (bx + bw + 2, by - 2), (bx + bw + 2, by + bh + 2), (bx - 2, by + bh + 2))]
+        mask = plate.poly_mask(cell, pts, 0.8)
+        frames.append(plate.cut(cell, mask, ((255, 200, 80), np.clip(blurred(mask, 5.0) * 1.2, 0, 0.55))))
+    file = skin.image("face_bars.png", lambda: _strip(frames))
+    face_strip(pg, "Variation", "face_bars", file, 4, cell, (cell[0], cell[1]), (cell[2], cell[3]), (), pg.default_index("Variation"))
+
+    # ---- the round buttons
+    def round_on(r, name):
+        x, y, d, colour = G.BUTTONS[name]
+        return plate.lamp(r, x, y, d / 2.0, colour, 0.50, 1.0)
+
+    r = plate.rect(G.SYNC_C[0] - 33, G.SYNC_C[1] - 33, 66, 66)
+    face_button(pg, plate, "Host Sync", r, round_on(r, "sync"), "sync")
+    for i, name in enumerate(("subdiv", "tempo")):
+        r = plate.rect(G.TMODE_X[i] - 33, G.TMODE_Y - 32, 66, 66)
+        face_button(pg, plate, "Time Mode", r, round_on(r, name), name, i, 2)
+    r = plate.rect(G.LOOP_X - 33, 316, 66, 66)
+    face_button(pg, plate, "Phrase Looper", r, round_on(r, "looper"), "looper")
+    r = plate.rect(G.LOOP_X - 33, 416, 66, 66)
+    face_button(pg, plate, "Loop Reverse", r, round_on(r, "reverse"), "reverse")
+
+    # ---- FWD/REV and the looper's four lamps
+    def led_on(r, name):
+        x, y, colour = G.LEDS[name]
+        return plate.lamp(r, x, y, G.LED_R, colour)
+
+    r = plate.rect(G.EX - 33, 49, 66, 68)
+    face_button(pg, plate, "FWD/REV", r, led_on(r, "fwdrev"), "fwdrev")
+    for par, x, w in (("Pre-FX", 546, 146), ("Looper Only", 546, 146), ("Burst", 762, 144), ("Quantize", 762, 144)):
+        r = plate.rect(x, G.LEDS[par][1] - 33, w, 66)
+        face_button(pg, plate, par, r, led_on(r, par), slug(par))
+
+    # ---- the three footswitches; the centre one wears the ring of light while the effect is on
+    r = plate.rect(G.FL - 50, G.FY - 46, 100, 96)
+    face_button(pg, plate, "Tap", r, None, "tap")
+    r = plate.rect(G.FC - 52, G.FY - 52, 104, 104)
+    face_button(pg, plate, "Engage", r, plate.lamp(r, G.FC, G.FY, G.RING_R1, (120, 220, 255), 0.60, 0.28), "engage")
+    hy = G.LEDS["hold"][1]
+    r = plate.rect(G.FR - 58, hy - 14, 110, G.FY + 50 - (hy - 14))
+    face_button(pg, plate, "Hold", r, led_on(r, "hold"), "hold")
+
+
+# ---- the deck: matte black, ours ------------------------------------------------------------------------------------
+READ_ROWS = [[("REVERB", "Reverb Time"), ("TEMPO", "Tempo"), ("MOD FREQ", "Mod Freq"), ("RESONANCE", "Resonance"),
+              ("LOOP SPEED", "Loop Speed")],
+             [("FADE TIME", "Fade Time"), ("OUTPUT", "Output"), ("MOD DEPTH", "Mod Depth"), ("FX VOLUME", "Effect Volume"),
+              ("EXPRESSION", "Expression")]]
+
+
+class Sheet:
+    """Print on the deck: drawn at 3x over a 1280 x 628 layer."""
+    S = 3
+
+    def __init__(self):
+        self.im = Image.new("RGBA", (1280 * self.S, 628 * self.S), (0, 0, 0, 0))
+        self.d = ImageDraw.Draw(self.im)
+
+    def text(self, x, y, s, size, colour, anchor="mm", wght=800, track=0.6):
+        fa.put_text(self.d, (x * self.S, y * self.S), s, fa.font(size * self.S, wght), tuple(colour) + (255,), anchor, track * self.S)
+
+    def box(self, r, fill, radius=8, outline=None, width=1.0):
+        x, y, w, h = r
+        self.d.rounded_rectangle([x * self.S, y * self.S, (x + w) * self.S - 1, (y + h) * self.S - 1], radius=radius * self.S,
+                                 fill=tuple(fill), outline=None if outline is None else tuple(outline),
+                                 width=int(round(width * self.S)))
+
+    def onto(self, base):
+        base.alpha_composite(self.im.resize((1280, 628), Image.LANCZOS))
+
+
+def rr_mask(r, radius):
+    m = Image.new("L", (1280 * 2, 628 * 2), 0)
+    x, y, w, h = r
+    ImageDraw.Draw(m).rounded_rectangle([x * 2, y * 2, (x + w) * 2 - 1, (y + h) * 2 - 1], radius=radius * 2, fill=255)
+    return m.resize((1280, 628), Image.LANCZOS)
+
+
+def lay_sheet(base, r, seed=5, radius=14):
+    """A sheet of matte black lying on the desk: a tight contact shadow and a wide soft one (the key light is up and
+    to the left), a faint lit edge."""
+    m = rr_mask(r, radius)
+    for off, blur, alpha in (((7, 10), 13, 120), ((2, 3), 2.5, 155)):
+        sh = Image.new("L", (1280, 628), 0)
+        sh.paste(m, off)
+        sh = sh.filter(ImageFilter.GaussianBlur(blur)).point(lambda v, a=alpha: v * a // 255)
+        dark = Image.new("RGBA", (1280, 628), (18, 10, 4, 0))
+        dark.putalpha(sh)
+        base.alpha_composite(dark)
+    rng = np.random.default_rng(seed)
+    yy = np.linspace(0, 1, 628, dtype=np.float32)[:, None]
+    grain = ndimage.gaussian_filter(rng.normal(0, 1, (628, 1280)).astype(np.float32), 0.6) * 1.6
+    col = np.array(fa.NIGHT, np.float32)[None, None, :] * (1.10 - 0.22 * yy)[..., None] + grain[..., None]
+    face = Image.fromarray(np.clip(col, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+    face.putalpha(m)
+    base.alpha_composite(face)
+    edge = Sheet()
+    edge.box(r, (0, 0, 0, 0), radius, (255, 255, 255, 40), 1.4)
+    edge.onto(base)
+
+
+def slot(sheet, r):
+    """The dark window a live value sits in."""
+    x, y, w, h = r
+    sheet.box((x, y, w, h), (96, 98, 104, 255), 7)
+    sheet.box((x, y, w, h - 1.2), fa.GLASS + (255,), 7)
+
+
+def key_img(w, h, word, lit, colour, size=13.0):
+    """A deck key: a cap with its lamp over its word."""
+    im = blank(w * SS, h * SS)
+    d = ImageDraw.Draw(im)
+    body = (228, 229, 226) if lit else (72, 74, 80)
+    d.rounded_rectangle([SS, SS * 2, w * SS - SS, h * SS - SS], radius=9 * SS, fill=(8, 8, 10, 255))
+    d.rounded_rectangle([SS, SS, w * SS - SS, h * SS - SS * 4], radius=9 * SS, fill=body + (255,),
+                        outline=(255, 255, 255, 60), width=SS)
+    cx, cy = w * SS / 2, h * SS * 0.32
+    r = 5.5 * SS
+    if lit:
+        for k in range(5, 0, -1):
+            g = r * (1 + 0.3 * k)
+            d.ellipse([cx - g, cy - g, cx + g, cy + g], outline=colour + (34,), width=int(r * 0.35))
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(colour if lit else (32, 34, 38)) + (255,), outline=(20, 20, 24, 255), width=SS)
+    fa.put_text(d, (cx, h * SS * 0.66), word, fa.font(size * SS, 800), (fa.INK if lit else (214, 216, 220)) + (255,), "mm", 0.3 * SS)
+    return im.resize((w, h), Image.LANCZOS)
+
+
+def deck_value(pg, name, r):
+    pg._mock_text(name, r, 22, VALUE_DECK)
+
+
+def deck_knob(pg, name, x, y, cw, ch):
+    strip = pg.skin.image("knob70.png", lambda: fa.knob_strip(70, 101))
+    par = pg.skin.p(name)
+
+    def build():
+        knob = {"version": 2, "knobType": "FilmStrip", "filmStrip": strip, "numFrames": 101, "invert": False, "handleName": "Data"}
+        return component(touch_actions(), [focus_ring(cw, ch), entry("knob", "Knob", knob, ((cw - 70) // 2, 23, 70, 70)),
+                                           entry("value", "Label", value_label(VALUE_DECK, 22), (2, 97, cw - 4, 30))])
+
+    pg._place(name, pg.skin.define("deck_knob", build), (x, y, cw, ch))
+    pg._mock_sprite(strip, (x + (cw - 70) // 2, y + 23, 70, 70), 101, round(par["default"] * 100))
+    deck_value(pg, name, (x + 2, y + 97, cw - 4, 30))
+
+
+def deck_time(pg, x, y, cw, ch):
+    D, C = 46, 84
+    strip = pg.skin.image("knob_time.png", lambda: fa.time_strip(D, C))
+    kx = (cw - C) // 2
+
+    def build():
+        knob = {"version": 2, "knobType": "FilmStrip", "filmStrip": strip, "numFrames": 6, "invert": False, "handleName": "Data"}
+        return component(touch_actions(), [focus_ring(cw, ch), entry("knob", "Knob", knob, (kx, 18, C, C)),
+                                           entry("value", "Label", value_label(VALUE_DECK, 22), (2, 99, cw - 4, 28))])
+
+    pg._place("Time", pg.skin.define("deck_time", build), (x, y, cw, ch))
+    pg._mock_sprite(strip, (x + kx, y + 18, C, C), 6, pg.default_index("Time"))
+    deck_value(pg, "Time", (x + 2, y + 99, cw - 4, 28))
+
+
+def deck_switch(pg, name, x, y, cw, ch, colour):
+    w, h = 96, 66
+    on = pg.skin.image("deck_%s_on.png" % slug(name), lambda: key_img(w, h, "ON", True, colour, 17.0))
+    off = pg.skin.image("deck_%s_off.png" % slug(name), lambda: key_img(w, h, "OFF", False, colour, 17.0))
+    pg.toggle(name, (x, y, cw, ch), on, off, (w, h), ((cw - w) // 2, 34))
+
+
+def deck_time_mode(pg, x, y, cw, ch):
+    w, h = 108, 66
+
+    def frame(k):
+        im = blank(w, h)
+        im.alpha_composite(key_img(52, h, "SUBDIV", k == 0, fa.ORANGE, 12.0), (1, 0))
+        im.alpha_composite(key_img(52, h, "TEMPO", k == 1, fa.CYAN, 12.0), (55, 0))
+        return im
+
+    strip = pg.skin.image("deck_timemode.png", lambda: _strip([frame(0), frame(1)]))
+    top = 36
+    pg.radio("Time Mode", (x, y, cw, ch), strip, (w, h), (0, top), [(x + i * 54, y + top, 54, h) for i in range(2)])
+
+
+def deck_variation(pg, x, y, cw, ch):
+    w, h = 108, 104
+
+    def frame(k):
+        im = blank(w, h)
+        for i, letter in enumerate("ABCD"):
+            im.alpha_composite(key_img(52, 50, letter, k == i, (255, 196, 70), 17.0), (1 + (i % 2) * 54, (i // 2) * 53))
+        return im
+
+    strip = pg.skin.image("deck_variation.png", lambda: _strip([frame(i) for i in range(4)]))
+    top = 24
+    pg.radio("Variation", (x, y, cw, ch), strip, (w, h), (0, top),
+             [(x + (i % 2) * 54, y + top + (i // 2) * 53, 54, 52) for i in range(4)])
 
 
 def pedal_page(skin):
     pg = Page(skin, "bg_pedal.png")
-    pg.bake(lambda cv: cv.box(PEDAL))
-    pg.bake(lambda cv: cv.box(SIDE, fa.NIGHT, grain=0.7, sheen=0.5, shadow=0.5))
+    pg.margin = 5
+    plate = Plate()
+    face_parts(pg, plate)
 
-    A, B, C, D = 106, 242, 368, 492        # the four knob columns
-    Y1, Y2 = 92, 256
-    FY = 556                               # the footswitch rail
-    FL, FC, FR = 116, 488, 850
+    # ---- where the deck and the read-out lie, hung off the plate
+    px = plate.right + GAP
+    deck = (px, MARGIN_DESK, 1280 - MARGIN_DESK - px, 628 - 2 * MARGIN_DESK)
+    cw, ch, pitch_x, pitch_y = 108, 130, 119, 134
+    x0 = px + (deck[2] - (3 * pitch_x + cw)) // 2
+    cx = [x0 + i * pitch_x for i in range(4)]
+    cy = [MARGIN_DESK + 36 + i * pitch_y for i in range(4)]
+    bottom = int(math.ceil(max(plate.pt(x, G.OY + G.FH, False)[1] for x in (G.OX, G.OX + G.FW))))
+    end = 628 - MARGIN_DESK
+    top = max(end - 96, bottom + 8)
+    read = (plate.left + 2, top, plate.right - plate.left - 4, end - top)
 
-    # ---- the eight knobs
-    pg.knob("Activity", "ACTIVITY", A, Y1)
-    pg.time_knob("Time", "TIME", A, Y2)
-    pg.knob("Shape", "SHAPE", B, Y1, cellw=102, deco="shape")
-    pg.knob("Repeats", "REPEATS", B, Y2)
-    pg.knob("Filter", "FILTER", C, Y1)
-    pg.knob("Space", "SPACE", C, Y2)
-    pg.knob("Mix", "MIX", D, Y1)
-    pg.knob("Loop Level", "LOOP LEVEL", D, Y2)
+    sheet = Sheet()
+    print_ink = (222, 224, 228)
+    soft = (146, 149, 156)
+    sheet.text(deck[0] + deck[2] / 2, MARGIN_DESK + 19, "CONTROL DECK  \u2022  OURS, NOT ON THE PEDAL", 13.0, soft, "mm", 800, 1.2)
 
-    # ---- under TIME: the three lit buttons. On the pedal the top one is SHIFT; ours locks the tempo to the MPC.
-    on, off = pg.button_pair(58, 34, fa.RED)
-    pg.toggle("Host Sync", (A - 29, 351, 58, 58), on, off, (58, 58), (0, 0))
-    pg.time_mode("Time Mode", A, 436, 31.0, 120, 64, 30)
+    def name_at(c, r, text):
+        sheet.text(cx[c] + cw / 2, cy[r] + 12, text, 15.0, print_ink, "mm", 800, 0.7)
 
-    def cluster(cv):
-        cv.dotted([(A, Y2 + 98), (A, 360)], fa.GREY, 1.6, 4.6)
-        cv.line([(A, 396), (A, 436)], fa.INK, 2.2)
-        cv.line([(A - 30, 436), (A + 30, 436)], fa.INK, 2.2)
-        cv.shadow(A, 380, 17, 0.30, 3.2, 2.0, 3.2)
-        cv.dot(A + 28, 374, 2.4, fa.GREY)
-        cv.text(A + 34, 374, "MPC", 11.5, fa.GREY, "lm", 700, 0.3)
-        cv.text(A + 34, 387, "SYNC", 11.5, fa.GREY, "lm", 700, 0.3)
-    pg.bake(cluster)
+    # column 1
+    deck_knob(pg, "Activity", cx[0], cy[0], cw, ch)
+    name_at(0, 0, "ACTIVITY")
+    slot(sheet, (cx[0] + 2, cy[0] + 97, cw - 4, 30))
+    deck_time(pg, cx[0], cy[1], cw, ch)
+    name_at(0, 1, "TIME")
+    slot(sheet, (cx[0] + 2, cy[1] + 99, cw - 4, 28))
+    deck_switch(pg, "Host Sync", cx[0], cy[2], cw, ch, fa.RED)
+    name_at(0, 2, "MPC SYNC")
+    deck_time_mode(pg, cx[0], cy[3], cw, ch)
+    name_at(0, 3, "TIME MODE")
+    # columns 2 and 3
+    for c, names in ((1, ("Shape", "Repeats")), (2, ("Filter", "Space"))):
+        for r, name in enumerate(names):
+            deck_knob(pg, name, cx[c], cy[r], cw, ch)
+            name_at(c, r, name.upper())
+            slot(sheet, (cx[c] + 2, cy[r] + 97, cw - 4, 30))
+    # column 4
+    for r, name in enumerate(("Mix", "Loop Level")):
+        deck_knob(pg, name, cx[3], cy[r], cw, ch)
+        name_at(3, r, name.upper())
+        slot(sheet, (cx[3] + 2, cy[r] + 97, cw - 4, 30))
+    deck_variation(pg, cx[3], cy[2], cw, ch)
+    name_at(3, 2, "VARIATION")
+    deck_switch(pg, "Engage", cx[3], cy[3], cw, ch, (90, 214, 255))
+    name_at(3, 3, "EFFECT ON")
 
-    # ---- the selector: four lists round the knob
-    EX, EY, ED = 716, 160, 80
-    LX0, LX1, RX0, RX1 = 562, 684, 750, 884
-    names = skin.p("Effect")["choices"]
-    lists = [("MICRO LOOP", (LX0, 34, LX1 - LX0, 112), "left", ["Mosaic", "Seq", "Glide"]),
-             ("GRANULES", (RX0, 34, RX1 - RX0, 112), "right", ["Haze", "Tunnel", "Strum"]),
-             ("GLITCH", (LX0, 174, LX1 - LX0, 112), "left", ["Blocks", "Interrupt", "Arp"]),
-             ("MULTIDELAY", (RX0, 174, RX1 - RX0, 82), "right", ["Pattern", "Warp"])]
-    for title, r, side, fx in lists:
-        pg.bake(lambda cv, title=title, r=r, side=side: cv.frame(r, title, side, 14.0, 9.0, notch=(EX, EY, ED / 2 + 9)))
-        for k, e in enumerate(fx):
-            w = r[2] - 10
-            on, off = pg.led_pair(e.upper(), w, 30, side)
-            pg.tap("Effect", (r[0] + 5, r[1] + 14 + k * 30, w, 30), on, off, names.index(e), len(names))
-    bar = (RX0 + 2, 266, RX1 - RX0 - 2, 24)
-    pg.encoder("Effect", EX, EY, ED, mapped=False)
-    pg.display("Effect", (bar[0] + 6, bar[1], bar[2] - 12, bar[3]), 16, VALUE_BAR)
-    on, off = [skin.image("fwdrev_%s.png" % s, lambda s=s: fa.led(52, 26, 26, 13, fa.ORANGE, s == "on", 15.0)) for s in ("on", "off")]
-    pg.tap("FWD/REV", (EX - 26, 90, 52, 26), on, off)
+    # ---- the nameplate under the two short columns, outside the Q-Link frames
+    mid = (cx[1] + cx[2] + cw) / 2
+    ny = cy[2] + 36
+    sheet.text(mid, ny + 46, "MINICOSM", 30.0, (236, 237, 240), "mm", 900, 2.0)
+    sheet.text(mid, ny + 74, "GRANULAR LOOPER  \u2022  GLITCH", 11.5, soft, "mm", 700, 0.8)
+    s = sheet.S
+    sheet.d.line([(mid - 84) * s, (ny + 94) * s, (mid + 84) * s, (ny + 94) * s], fill=(96, 98, 104, 255), width=s)
+    for i in range(5):
+        x, y = mid + (i - 2) * 18, ny + 114
+        sheet.d.ellipse([(x - 4) * s, (y - 4) * s, (x + 4) * s, (y + 4) * s], fill=fa.STRIPES[i] + (255,))
+    sheet.text(mid, ny + 144, "THE PEDAL'S OWN PARTS", 11.5, soft, "mm", 700, 0.8)
+    sheet.text(mid, ny + 160, "ANSWER A FINGER TOO", 11.5, soft, "mm", 700, 0.8)
 
-    def selector(cv):
-        cv.text(EX, 82, "FWD/REV", 11.5, fa.GREY, "mm", 700, 0.2)
-        cv.pill(bar)
-        cv.dotted([(EX, EY + ED / 2 + 8), (EX, bar[1] + bar[3] / 2), (bar[0] - 4, bar[1] + bar[3] / 2)], fa.INK, 1.6, 4.6)
-    pg.bake(selector)
+    # ---- the read-out under the pedal: what SHIFT hides
+    rx, ry, rw, rh = read
+    glass = (rx + 34, ry + 5, rw - 40, rh - 10)
+    rows = (rh - 14) / 2.0
+    widths = [1.34, 1.0, 1.0, 1.0, 1.0]
+    unit = (glass[2] - 12) / sum(widths)
+    xs = [glass[0] + 6 + unit * sum(widths[:i]) for i in range(5)]
+    reads = Sheet()
+    reads.box(glass, fa.GLASS + (255,), 8, (84, 88, 96, 255), 1.0)
+    for r, row in enumerate(READ_ROWS):
+        for i, (cap, par) in enumerate(row):
+            x, w = xs[i], unit * widths[i]
+            y = ry + 7 + r * rows
+            reads.text(x + w / 2, y + 8, cap, 12.5, (112, 172, 192), "mm", 800, 0.9)
+            pg.display(par, (int(x), int(y + 14), int(w), int(rows - 14)), 22, VALUE_DECK)
+    stack = Image.new("RGBA", (int(rh) * 3, 30 * 3), (0, 0, 0, 0))
+    fa.put_text(ImageDraw.Draw(stack), (stack.width / 2, stack.height / 2), "UNDER SHIFT", fa.font(12.0 * 3, 800),
+                fa.LCD + (255,), "mm", 1.0 * 3)
+    reads.im.alpha_composite(stack.rotate(90, expand=True), (int((rx + 3) * 3), int(ry * 3)))
 
-    # ---- the phrase looper
-    PL = (560, 322, 322, 118)
-    pg.bake(lambda cv: cv.frame(PL, "PHRASE LOOPER", "centre", 14.5, 9.0, cut=22))
-    for k, (par, text) in enumerate((("Pre-FX", "PRE-FX"), ("Looper Only", "LOOPER ONLY"))):
-        on, off = pg.led_pair(text, 132, 28, "left")
-        pg.tap(par, (PL[0] + 4, 338 + k * 28, 132, 28), on, off)
-    for k, (par, text) in enumerate((("Burst", "BURST"), ("Quantize", "QUANTIZE"))):
-        on, off = pg.led_pair(text, 118, 28, "right")
-        pg.tap(par, (PL[0] + PL[2] - 122, 338 + k * 28, 118, 28), on, off)
-    on, off = pg.button_pair(60, 34, fa.RED)
-    pg.tap("Phrase Looper", (EX - 30, 328, 60, 60), on, off)
-    on, off = pg.button_pair(52, 28, fa.CYAN)
-    pg.tap("Loop Reverse", (EX - 26, 388, 52, 52), on, off)
-    rev = (EX + 8, 402, 144, 24)
+    def compose():
+        base = Image.open(os.path.join(CHASSIS, "desk.png")).convert("RGBA")
+        lay_sheet(base, deck, 5)
+        lay_sheet(base, read, 9, 10)
+        sheet.onto(base)
+        gc_mark.stamp(base, int(mid - 62), int(cy[2] - 2), 124, MARK_DECK)      # the maker's mark on the nameplate
+        reads.onto(base)
+        base.alpha_composite(plate.off)          # last: the pedal's shadow lies on the desk and across the sheets
+        return base
 
-    def looper(cv):
-        cv.pill(rev, round_left=False)
-        cv.text(rev[0] + rev[2] / 2 + 4, rev[1] + rev[3] / 2, "REVERSE", 13.0, (255, 255, 255), "mm", 800, 0.5)
-        cv.dotted([(EX, 376), (EX, 400)], fa.INK, 1.6, 4.6)
-        cv.shadow(EX, 358, 17, 0.30, 3.2, 2.0, 3.2)
-        cv.shadow(EX, 414, 14, 0.30, 3.0, 2.0, 3.0)
-    pg.bake(looper)
-
-    # ---- the four lights (variation) and our name where the maker's stands
-    pg.bars("Variation", FC, 438)
-    pg.text(FC, 479, "GREASYCRATEZ", 11.0, fa.GREY, "mm", 800, 0.9)
-
-    # ---- the rail: three footswitches, our mark on it
-    pg.bake(lambda cv: cv.rail(FL, FR, FY))
-
-    def mark(cv):
-        em = fa.emblem(96)
-        cv.paste(em, 300 - em.width / fa.PS / 2, FY - em.height / fa.PS / 2)
-    pg.bake(mark)
-    f, _ = pg.foot_pair(96, 74, None)
-    pg.tap("Tap", (FL - 48, FY - 48, 96, 96), f, f)
-    on, off = pg.foot_pair(104, 74, True)
-    pg.toggle("Engage", (FC - 52, FY - 52, 104, 104), on, off, (104, 104), (0, 0))
-    pg.tap("Hold", (FR - 48, FY - 48, 96, 96), f, f)
-    on, off = [skin.image("hold_%s.png" % s, lambda s=s: fa.led(40, 30, 20, 15, fa.ORANGE, s == "on", 15.0)) for s in ("on", "off")]
-    pg.tap("Hold", (FR + 37 - 56 - 40, 473, 40, 30), on, off)
-
-    def feet(cv):
-        for x in (FL, FC, FR):
-            cv.shadow(x, FY, 37, 0.50, 7.0, 4.0, 8.0)
-        cv.text(FL - 37, 488, "TAP", 16.0, fa.INK, "lm")
-        cv.text(FL - 37, 505, "REC/PLAY/DUB", 13.0, fa.GREY, "lm", 700, 0.4)
-        cv.text(FR + 37, 488, "HOLD", 16.0, fa.INK, "rm")
-        cv.text(FR + 37, 505, "STOP/ERASE", 13.0, fa.GREY, "rm", 700, 0.4)
-    pg.bake(feet)
-
-    # ---- ours: the read-out box. What SHIFT hides, in plain sight.
-    sx, sy, sw, sh = SIDE
-    win = (sx + 18, sy + 84, sw - 36, 322)
-    rows = [("TEMPO", "Tempo"), ("OUTPUT", "Output"), ("MOD FREQ", "Mod Freq"), ("MOD DEPTH", "Mod Depth"),
-            ("RESONANCE", "Resonance"), ("REVERB", "Reverb Time"), ("FX VOLUME", "Effect Volume"), ("FADE TIME", "Fade Time"),
-            ("LOOP SPEED", "Loop Speed"), ("EXPRESSION", "Expression")]
-    cw, rh, top = (win[2] - 20) / 2, 56, 40
-
-    def side(cv):
-        cr = fa.crate(21, (214, 215, 219))
-        cv.paste(cr, sx + 18, sy + 17)
-        cv.text(sx + 58, sy + 31, "GREASYCRATEZ", 15.0, (224, 225, 228), "lm", 800, 1.4)
-        cv.text(sx + 19, sy + 62, "OURS  •  NOT ON THE PEDAL", 12.5, (132, 134, 140), "lm", 700, 0.9)
-        cv.recess(win)
-        cv.text(win[0] + 14, win[1] + 20, "UNDER SHIFT", 12.5, fa.LCD, "lm", 800, 1.6)
-        cv.line([(win[0] + 14, win[1] + 33), (win[0] + win[2] - 14, win[1] + 33)], fa.LCD_DIM, 1.0, 150)
-        for i, (cap, _) in enumerate(rows):
-            x = win[0] + 10 + (i % 2) * cw
-            y = win[1] + top + (i // 2) * rh
-            cv.text(x + cw / 2, y + 11, cap, 12.5, fa.LCD_DIM, "mm", 700, 0.9)
-        y = win[1] + win[3] + 44
-        cv.text(sx + sw / 2, y, "MINICOSM", 31.0, (236, 237, 240), "mm", 900, 2.2)
-        cv.text(sx + sw / 2, y + 30, "GRANULAR LOOPER  •  GLITCH", 12.5, (150, 152, 158), "mm", 700, 1.1)
-        cv.line([(sx + 44, y + 54), (sx + sw - 44, y + 54)], (86, 88, 94), 1.0)
-        dots = [fa.STRIPES[i % 5] for i in range(5)]
-        for i, c in enumerate(dots):
-            cv.dot(sx + sw / 2 + (i - 2) * 17, y + 78, 3.6, c)
-        cv.text(sx + sw / 2, y + 108, "CRATE-DUG FILTH  •  MADE FOR MPC", 12.5, (132, 134, 140), "mm", 700, 0.9)
-    pg.bake(side)
-    for i, (_, par) in enumerate(rows):
-        x = win[0] + 10 + (i % 2) * cw
-        y = win[1] + top + (i // 2) * rh
-        pg.display(par, (x, y + 21, cw, 26), 19, VALUE_LCD)
-
+    pg.compose = compose
     pg.q = [["Activity", "Time", "Host Sync", "Time Mode"], ["Shape", "Repeats", None, None],
             ["Filter", "Space", None, None], ["Mix", "Loop Level", "Variation", "Engage"]]
     pg.groups = [pg.group_rect(g) for g in pg.q]
@@ -610,22 +953,22 @@ def effect_page(skin):
         pg.bake(lambda cv, title=title, r=r, side=side: cv.frame(r, title, side, 19.0, 13.0, notch=(EX, EY, 126), width=1.8))
         for k, e in enumerate(fx):
             w = 250
-            on, off = pg.led_pair(e.upper(), w, 46, side, size=21.0, led_d=23.0)
+            on, off = pg.led_pair(e.upper(), w, 48, side, size=21.0, led_d=23.0)
             x = r[0] + 14 if side == "left" else r[0] + r[2] - 14 - w
-            pg.tap("Effect", (x, r[1] + 30 + k * 54, w, 46), on, off, names.index(e), len(names))
+            pg.tap("Effect", (x, r[1] + 30 + k * 54, w, 48), on, off, names.index(e), len(names))
 
     # the selector column: direction, the knob with the live name on its bar, the four lights
-    on, off = [skin.image("fwdrev_big_%s.png" % s, lambda s=s: fa.led(60, 40, 30, 20, fa.ORANGE, s == "on", 23.0)) for s in ("on", "off")]
-    pg.toggle("FWD/REV", (562, 18, 156, 96), on, off, (60, 40), (48, 30))
-    pg.display("FWD/REV", (562, 88, 156, 22), 17)
-    bar = (562, 362, 156, 30)
-    pg.encoder("Effect", EX, EY, ED, value_rect=(bar[0] + 6, bar[1], bar[2] - 12, bar[3], 18), pad=3)
-    pg.bars("Variation", EX, 452, 1.35, "VARIATION")
+    on, off = [skin.image("fwdrev_big_%s.png" % s, lambda s=s: fa.led(64, 50, 32, 25, fa.ORANGE, s == "on", 23.0)) for s in ("on", "off")]
+    pg.display("FWD/REV", (562, 86, 156, 26), 22)          # before the button, so it takes no taps from it
+    pg.toggle("FWD/REV", (562, 18, 156, 96), on, off, (64, 50), (46, 24))
+    bar = (562, 360, 156, 34)
+    pg.encoder("Effect", EX, EY, ED, value_rect=(bar[0] + 6, bar[1], bar[2] - 12, bar[3], 22), pad=3)
+    pg.bars("Variation", EX, 456, 1.35, "VARIATION")
 
     def middle(cv):
         cv.text(EX, 36, "FWD/REV", 14.0, fa.GREY, "mm", 700, 0.5)
         cv.pill(bar)
-        cv.text(EX, 548, "TURN, OR TAP A NAME OR A LIGHT", 12.5, fa.GREY, "mm", 700, 0.5)
+        cv.text(EX, 556, "TURN, OR TAP A NAME OR A LIGHT", 12.5, fa.GREY, "mm", 700, 0.5)
     pg.bake(middle)
 
     # left: the expression pedal and the output; right: tempo
@@ -645,7 +988,7 @@ def effect_page(skin):
         em = fa.emblem(100)
         cv.paste(em, 893 - em.width / fa.PS / 2, 520 - em.height / fa.PS / 2)
     pg.bake(right)
-    pg.display("Host Sync", (1088, 500, 140, 20), 16)
+    pg.display("Host Sync", (1088, 500, 140, 26), 22)
 
     pg.q = [["Exp Target", "Expression", "Output", None], ["FWD/REV", "Effect", "Variation", None],
             ["Tempo", "Time Mode", "Host Sync", None]]
@@ -673,7 +1016,7 @@ def shift_page(skin):
     # Global configuration, printed as the pedal prints its lists
     GC = (22, 398, 1236, 214)
     pg.bake(lambda cv: cv.frame(GC, "GLOBAL CONFIGURATION", "left", 15.5, 11.0, title_dx=14))
-    ya, yb = 416, 512
+    ya, yb = 412, 510
     pg.led_list("Input Mode", "INPUT", (COLS[0] - 124, ya, 248, 90), ["MONO", "STEREO"])
     pg.led_list("Input Level", "LEVEL", (COLS[0] - 124, yb, 248, 90), ["INST", "LINE"])
     pg.led_list("Host Sync", "MPC SYNC", (COLS[1] - 124, ya, 248, 90), ["OFF", "ON"])
@@ -712,38 +1055,38 @@ def looper_page(skin):
     lamps = [("Pre-FX", "PRE-FX", "RECORD BEFORE THE EFFECT"), ("Looper Only", "LOOPER ONLY", "THE EFFECT STEPS ASIDE"),
              ("Burst", "BURST", "RECORD WHILE IT IS ON"), ("Quantize", "QUANTIZE", "LOOPS SNAP TO THE TEMPO")]
     for k, (par, text, sub) in enumerate(lamps):
-        on, off = pg.led_pair(text, 250, 46, "left", size=19.0, led_d=23.0)
+        on, off = pg.led_pair(text, 250, 48, "left", size=19.0, led_d=23.0)
         y = 28 + k * 140
-        pg.toggle(par, (PL[0], y, PL[2], 138), on, off, (250, 46), (14, 40))
+        pg.toggle(par, (PL[0], y, PL[2], 138), on, off, (250, 48), (14, 40))
         pg.text(PL[0] + 14 + 41, y + 100, sub, 12.5, fa.GREY, "lm", 700, 0.4)
 
     # column 3: its three knobs, and REVERSE
     KX = 800
-    pg.knob("Loop Level", "LOOP LEVEL", KX, 88, "small", 220)
-    pg.knob("Loop Speed", "LOOP SPEED", KX, 242, "small", 220)
-    pg.knob("Fade Time", "FADE TIME", KX, 396, "small", 220)
+    pg.knob("Loop Level", "LOOP LEVEL", KX, 80, "small", 220)
+    pg.knob("Loop Speed", "LOOP SPEED", KX, 244, "small", 220)
+    pg.knob("Fade Time", "FADE TIME", KX, 408, "small", 220)
     on, off = pg.button_pair(72, 40, fa.CYAN)
-    pg.toggle("Loop Reverse", (KX - 110, 500, 220, 92), on, off, (72, 72), (4, 10))
-    rev = (KX - 70, 529, 166, 34)
+    pg.toggle("Loop Reverse", (KX - 110, 520, 220, 80), on, off, (72, 72), (4, 4))
+    rev = (KX - 70, 543, 166, 34)
 
     def reverse(cv):
         cv.pill(rev, round_left=False)
         cv.text(rev[0] + rev[2] / 2 + 8, rev[1] + rev[3] / 2, "REVERSE", 17.0, (255, 255, 255), "mm", 800, 0.8)
-        cv.shadow(KX - 70, 546, 20, 0.30, 4.0, 2.5, 4.0)
+        cv.shadow(KX - 70, 560, 20, 0.30, 4.0, 2.5, 4.0)
     pg.bake(reverse)
 
     # column 4: the looper itself, and how it records
     SX = 1096
     on, off = pg.button_pair(104, 58, fa.RED)
     pg.toggle("Phrase Looper", (SX - 150, 28, 300, 164), on, off, (104, 104), (98, 4))
-    pg.display("Phrase Looper", (SX - 150, 164, 300, 24), 17)
+    pg.display("Phrase Looper", (SX - 150, 162, 300, 28), 22)
 
     def onoff(cv):
         cv.shadow(SX, 84, 29, 0.32, 5.0, 3.0, 5.0)
         cv.text(SX, 150, "LOOPER ON", 17.0)
     pg.bake(onoff)
-    pg.led_list("Looper Order", "RECORD ORDER", (SX - 150, 214, 300, 110), ["REC > PLAY > DUB", "REC > DUB > PLAY"], cols=1)
-    pg.led_list("Looper Shape", "FADES", (SX - 150, 346, 300, 70), ["IN/OUT", "IN", "OUT"])
+    pg.led_list("Looper Order", "RECORD ORDER", (SX - 150, 208, 300, 126), ["REC > PLAY > DUB", "REC > DUB > PLAY"], cols=1)
+    pg.led_list("Looper Shape", "FADES", (SX - 150, 350, 300, 76), ["IN/OUT", "IN", "OUT"])
 
     def tail(cv):
         em = fa.emblem(100)
@@ -815,6 +1158,9 @@ def build(params_path):
 
 def draw_backgrounds(skin, pages):
     for t, (_, page) in enumerate(pages):
+        if page.compose:
+            skin.images[page.background] = page.compose()
+            continue
         cv = fa.Canvas(seed=7 + t)
         for fn in page.art:
             fn(cv)

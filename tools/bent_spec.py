@@ -54,6 +54,22 @@ def qlink_columns(spec):
 
 # Gold pads sit where bent_board.render_page puts them: left column 14 px under each panel, right column 14 px over
 # it; pad_dx moves them just outside the column, into the board.
+_control_layout = bb.control_layout
+
+
+def _layout_48(ctl, row, col):
+    """The RAM segments at 50 px tall (the shared board draws them 40 px, under the 48 px touch minimum)."""
+    out = _control_layout(ctl, row, col)
+    for wd in out:
+        if wd["kind"] == "bseg":
+            wd["y"] -= 3
+            wd["h"] = 50
+    return out
+
+
+bb.control_layout = _layout_48
+
+
 LPAD = bb.SLOT_W + 14             # left column: x = 332
 RPAD = -14                        # right column: x = 948
 

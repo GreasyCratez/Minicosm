@@ -1,4 +1,5 @@
-"""face_art.py - everything Minicosm's skin is drawn with (1.2.0). Pillow + numpy + scipy, no image files.
+"""face_art.py - everything Minicosm's 2D art is drawn with (1.3.0). Pillow + numpy + scipy. The knob is a
+render of the 3D pedal's own (tools/chassis/knob_top.png).
 
 The face follows the real pedal part by part (briefs/Minicosm-ref/photo_front.jpg; study in docs/DESIGN.md):
 a satin pearl-white box, eight machined-aluminium knobs with a knurled skirt and a notch pointer, a ring of fine
@@ -141,26 +142,25 @@ def halo(rr, r0, reach, colour, strength):
 # ---------------------------------------------------------------------------------------------------------------
 # knobs
 # ---------------------------------------------------------------------------------------------------------------
+_parts = {}
+
+
+def _part(name):
+    """A part rendered from straight above by tools/render_pedal.py --parts (checked in under tools/chassis/)."""
+    if name not in _parts:
+        _parts[name] = Image.open(os.path.join(HERE, "chassis", name)).convert("RGBA")
+    return _parts[name]
+
+
 def knob_body(D, cell=None):
-    """The machined knob from above, at SS. D = diameter in final px; cell = frame size (>= D), knob centred."""
+    """The machined knob from above, at SS (the 3D pedal's own knob). D = diameter in final px; cell = frame size."""
     cell = cell or D
     n = cell * SS
-    dx, dy, rr, th = _grid(n)
-    R = D * SS / 2 - 1.0 * SS
-    Rt = R * 0.885
-    l = _facing(dx, dy, rr)
-    # the knurled side, seen as a narrow ring: light where it faces the lamp, grey where it turns away
-    teeth = max(40, int(round(D * 1.05)))
-    t = np.clip((rr - Rt) / (R - Rt), 0, 1)
-    skirt = (158 + 9 * np.cos(th * teeth) + 50 * l) * (1 - 0.20 * t ** 2)
-    # the flat top: satin aluminium with the faintest turning rings, a bright chamfer where it meets the side
-    radial = np.clip(rr / Rt, 0, 1)
-    top = satin(th, 224, 6.5 * radial ** 0.7) + 3 * (1 - radial ** 2) + 1.1 * np.cos(rr / SS * 2.3)
-    top += np.exp(-((rr - Rt) / (1.2 * SS)) ** 2) * (26 * l - 10)
-    w = _inside(Rt, rr, SS * 0.9)
-    v = top * w + skirt * (1 - w)
-    v *= 1 - 0.34 * np.exp(-((rr - R) / (0.9 * SS)) ** 2)         # a fine edge, so it reads on the white face
-    return _grey(v), _inside(R, rr, SS * 0.9), R
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    k = _part("knob_top.png").resize((D * SS, D * SS), Image.LANCZOS)
+    im.paste(k, ((n - D * SS) // 2, (n - D * SS) // 2))
+    arr = np.asarray(im, np.float32)
+    return arr[..., :3].copy(), arr[..., 3] / 255.0, D * SS / 2 / 1.06
 
 
 def _pointer(im, n, R, deg, dot=False):
@@ -303,9 +303,9 @@ def button(size, colour=RED, lit=False, d=36.0, ring=None, glow=1.0):
     return _down(_img(rgb, a), size, size)
 
 
-def bars(w, h, lit_index, dark=False, k=1.0):
+def bars(w, h, lit_index, dark=False, k=1.0, gap=None):
     """The four bar lights. The chosen one burns warm white, the others ice blue (all dark when `dark`). k = scale."""
-    BAR_W, BAR_H, BAR_GAP = 19 * k, 44 * k, 6 * k
+    BAR_W, BAR_H, BAR_GAP = 19 * k, 44 * k, 6 * k if gap is None else gap
     n_w, n_h = w * SS, h * SS
     yy, xx = np.mgrid[0:n_h, 0:n_w].astype(np.float32)
     rgb = np.zeros((n_h, n_w, 3), np.float32)
@@ -453,10 +453,9 @@ class Canvas:
     W, H = 1280, 628
 
     def __init__(self, seed=7):
-        self.rgb = np.empty((self.H, self.W, 3), np.float32)
-        self.rgb[...] = DESK
-        yy, xx = np.mgrid[0:self.H, 0:self.W].astype(np.float32)
-        self.rgb *= (1.0 + 0.16 * np.exp(-(((xx - 470) / 760) ** 2 + ((yy - 200) / 520) ** 2)))[..., None]   # a soft pool of light
+        desk = os.path.join(HERE, "chassis", "desk.png")        # the butcher block of the 3D page (render_pedal.py)
+        self.rgb = np.array(Image.open(desk).convert("RGB"), np.float32) if os.path.isfile(desk) else \
+            np.full((self.H, self.W, 3), DESK, np.float32)
         self.ink = Image.new("RGBA", (self.W * PS, self.H * PS), (0, 0, 0, 0))
         self.d = ImageDraw.Draw(self.ink)
         self.shade = np.zeros((self.H, self.W), np.float32)
@@ -696,26 +695,4 @@ def emblem(size, wordmark="MINICOSM", ground=FACE, word_px=23.0):
     f = font(word_px * PS, 900)
     put_text(d, (W / 4, H / 4 + 0.5 * PS), wordmark, f, INK + (255,), "mm", 0.9 * PS, int(round(2.6 * PS)), tuple(ground) + (255,))
     put_text(d, (W / 4, H / 4 + 0.5 * PS), wordmark, f, INK + (255,), "mm", 0.9 * PS)
-    return im
-
-
-def crate(size, colour=(200, 202, 206)):
-    """The record crate, as a line icon (drawn at PS)."""
-    S = PS
-    w, h = int(size * 1.5 * S), int(size * 1.2 * S)
-    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    c = tuple(colour) + (255,)
-    lw = max(1, int(round(size * 0.07 * S)))
-    x0, x1, y0, y1 = w * 0.08, w * 0.92, h * 0.40, h * 0.94
-    d.rounded_rectangle([x0, y0, x1, y1], radius=lw * 1.5, outline=c, width=lw)
-    for k in (1, 2):
-        yk = y0 + (y1 - y0) * k / 3
-        d.line([x0 + lw, yk, x1 - lw, yk], fill=c, width=lw)
-    d.rounded_rectangle([w * 0.40, y0 + (y1 - y0) * 0.10, w * 0.60, y0 + (y1 - y0) * 0.24], radius=lw, fill=c)   # the hand hole
-    n = 7                                                                                                         # records standing in it
-    for i in range(n):
-        xr = x0 + lw * 2 + (x1 - x0 - lw * 4) * i / (n - 1)
-        top = h * (0.10 + 0.07 * ((i * 5) % 3))
-        d.line([xr, top, xr, y0 - lw * 0.5], fill=c, width=lw)
     return im

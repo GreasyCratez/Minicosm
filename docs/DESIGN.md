@@ -1,5 +1,21 @@
 # Minicosm: design notes
 
+## 3D face (1.3.0, 2026-12-18)
+
+PEDAL is now the same face on a path-traced pedal lying on the butcher-block desk, with a control deck beside it and a
+read-out strip (what SHIFT hides) under it, margins round both. Colour, layout, lettering, lamps and emblem are kept.
+
+* `tools/face_geom.py` holds the positions, `tools/face_paint.py` paints the flat print, `tools/render_pedal.py`
+  renders it in Blender (`--draft`, `--desk`, `--parts`, `--cpu`) into `tools/chassis/`, with `anchors.json` for the
+  live notches and lamps. The plates are checked in, so `tools/build_all.py` needs no Blender.
+* `tools/desk_wood.py` is a copy of the handbook's shared desk.
+* The grey second legends are printed on the face again; the live values moved to the deck.
+* The effect names on PEDAL are not separate tap targets any more (too small on the tilted pedal): drag a list pair or
+  the selector, double-tap for the picker, or tap the name on EFFECT.
+* The table below describes the flat 1.2.0 face; EFFECT, SHIFT and LOOPER still look like it, with the rendered knob
+  cap and larger text and touch targets.
+* The Greasy.wtf mark (`gc_mark`) replaces the lettered maker's name under the four lights and on the deck.
+
 ## Face
 
 The 1.2.0 skin (2026-12-10) is drawn after the real pedal's face, by the house pedal-face process.
@@ -49,6 +65,7 @@ ours, and the real TIME ring is a finer band.
 
 ### Not seen on the MPC
 
+1.3.0: validator 0 errors, 0 warnings, host_sim, `preview_ui.py` and `logo_check.py` pass.
 Checked offline only: the previews in `docs/skin-preview/`, the SDK validator (0 errors, 0 warnings) and the SDK's
 desktop editor (`build/desktop-snap/`). The colours, the size of the lettering and the touch targets have not been
 seen on an MPC screen.
